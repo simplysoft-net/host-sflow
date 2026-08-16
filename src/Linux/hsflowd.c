@@ -494,6 +494,33 @@ extern "C" {
     -----------------___________________________________------------------
   */
 
+  /*_________________---------------------------__________________
+    _________________   ifTypeFromARPHRD         __________________
+    -----------------___________________________------------------
+    Map the kernel's ARPHRD link type to an IANA ifType for the generic
+    counter block. Only the cases that arise on a host are distinguished;
+    anything unrecognized reports other(1) rather than claiming ethernet.
+  */
+
+  static uint32_t ifTypeFromARPHRD(HSPAdaptorNIO *nio)
+  {
+    if(nio == NULL || nio->arphrd == 0)
+      return 6; // ethernetCsmacd - the historical default
+    switch(nio->arphrd) {
+    case ARPHRD_ETHER: return 6;      // ethernetCsmacd
+    case ARPHRD_LOOPBACK: return 24;  // softwareLoopback
+    case ARPHRD_PPP: return 23;       // ppp
+    case ARPHRD_INFINIBAND: return 199; // infiniband
+    case ARPHRD_SIT:                  // IPv6-in-IPv4
+    case ARPHRD_TUNNEL:               // ipip
+    case ARPHRD_TUNNEL6:              // ip6tnl
+    case ARPHRD_IPGRE:                // gre
+    case ARPHRD_IP6GRE:               // ip6gre
+    case ARPHRD_NONE: return 131;     // tunnel - also L3 tun and WireGuard
+    default: return 1;                // other
+    }
+  }
+
   void sendInterfaceCounterSample(EVMod *mod, SFLPoller *poller, SFLAdaptor *adaptor, SFL_COUNTERS_SAMPLE_TYPE *cs)
   {
     HSP *sp = (HSP *)EVROOTDATA(mod);
@@ -557,7 +584,10 @@ extern "C" {
     SFLCounters_sample_element elem = { 0 };
     elem.tag = SFLCOUNTERS_GENERIC;
     elem.counterBlock.generic.ifIndex = poller->dsi.ds_index;
-    elem.counterBlock.generic.ifType = 6; // assume ethernet
+    // IANA ifType from the kernel's ARPHRD link type, rather than assuming
+    // ethernet for everything - which reported a sit tunnel as
+    // ethernetCsmacd(6), indistinguishable from a real NIC.
+    elem.counterBlock.generic.ifType = ifTypeFromARPHRD(ADAPTOR_NIO(adaptor));
     elem.counterBlock.generic.ifSpeed = adaptor->ifSpeed;
     elem.counterBlock.generic.ifDirection = adaptor->ifDirection;
     elem.counterBlock.generic.ifStatus = ifStatus;

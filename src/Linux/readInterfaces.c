@@ -793,6 +793,17 @@ extern "C" {
       // Try and get the MAC Address for this interface
       u_char macBytes[6];
       int gotMac = NO;
+      // sa_family of the hardware address IS the ARPHRD link type, so this
+      // one ioctl answers both questions. Taken from here rather than from
+      // /sys/class/net/<dev>/type because an ioctl on a socket follows the
+      // NETWORK NAMESPACE of the calling process, while sysfs does not: a
+      // process placed in a namespace by systemd's NetworkNamespacePath= (as
+      // opposed to `ip netns exec`, which remounts /sys) sees its interfaces
+      // over netlink but finds nothing for them under /sys/class/net. Reading
+      // sysfs there yields ENOENT, the link type silently defaults to
+      // ethernet, and every tunnel sample is mis-framed again - which is the
+      // exact bug this is meant to fix, on exactly the routers that need it.
+      uint32_t arphrd = 0;
       if(ioctl(fd,SIOCGIFHWADDR, &ifr) < 0) {
 	myLog(LOG_INFO, "device %s Get SIOCGIFHWADDR failed : %s",
 	      devName,
@@ -801,6 +812,7 @@ extern "C" {
       else {
 	memcpy(macBytes, (u_char *)&ifr.ifr_hwaddr.sa_data, 6);
 	gotMac = YES;
+	arphrd = ifr.ifr_hwaddr.sa_family;
       }
 
       // Try and get the ifIndex for this interface
@@ -849,6 +861,15 @@ extern "C" {
 
       // remember some useful flags in the userData structure
       HSPAdaptorNIO *adaptorNIO = ADAPTOR_NIO(adaptor);
+
+      // Link type, from the SIOCGIFHWADDR call above. devType is derived from
+      // the ethtool driver name and cannot distinguish a tunnel from an
+      // ethernet device, but ARPHRD can: ARPHRD_ETHER(1) has a 14-byte MAC
+      // header, while ARPHRD_SIT(776), ARPHRD_TUNNEL(768), ARPHRD_TUNNEL6(769)
+      // and the GRE types carry a bare IP packet. Modules that hand a captured
+      // header on to takeSample() need to know which, or the IP header is
+      // parsed as ethernet and every field beyond it comes out wrong.
+      adaptorNIO->arphrd = arphrd;
       if(adaptorNIO->up != up) {
 	if(up) {
 	  ad_cameup++;

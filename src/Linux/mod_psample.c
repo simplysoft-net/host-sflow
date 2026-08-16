@@ -445,6 +445,14 @@ extern "C" {
 	// freeing the extended elements when the sample has
 	// been fully processed.
 	free_ext_elems = NO;
+	// A tunnel (sit, ipip, ip6tnl, gre) is POINTOPOINT and carries no MAC
+	// header: psmp.hdr starts at the IP header. Passing mac_len=14 there
+	// makes readPackets.c tag the sample SFLHEADER_ETHERNET_ISO8023 and hand
+	// the collector 14 bytes of IP header as MAC addresses and ethertype, so
+	// every decoded field is wrong - length, addresses, protocol, ports.
+	// With mac_len=0 the existing branch in readPackets.c detects the IP
+	// version and tags SFLHEADER_IPv4 / SFLHEADER_IPv6 correctly.
+	uint32_t mac_len = ADAPTOR_IS_ETHERNET(samplerDev) ? 14 : 0;
 	takeSample(sp,
 		   inDev,
 		   outDev,
@@ -452,11 +460,11 @@ extern "C" {
 		   psmp.proto,
 		   sp->psample.ds_options,
 		   0, // hook
-		   psmp.hdr, // mac hdr
-		   14, // mac hdr len
-		   psmp.hdr + 14, // payload
-		   psmp.hdr_len - 14, // captured payload len
-		   psmp.pkt_len - 14, // whole pdu len
+		   psmp.hdr, // mac hdr (or the IP header, if mac_len==0)
+		   mac_len, // mac hdr len - 0 on non-ethernet devices
+		   psmp.hdr + mac_len, // payload
+		   psmp.hdr_len - mac_len, // captured payload len
+		   psmp.pkt_len - mac_len, // whole pdu len
 		   drops,
 		   this_sample_n,
 		   ext_elems);

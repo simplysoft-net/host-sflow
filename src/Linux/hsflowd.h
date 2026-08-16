@@ -322,6 +322,41 @@ extern "C" {
     uint32_t pfc_tx[HSP_PFC_CHANNELS];
   } HSP_pfc_counters;
 
+  // ARPHRD link types, defined here rather than by including <linux/if_arp.h>:
+  // that header redefines the IFF_* enumerators <net/if.h> already provides,
+  // and <net/if.h> is included throughout.
+#ifndef ARPHRD_ETHER
+#define ARPHRD_ETHER 1
+#endif
+#ifndef ARPHRD_LOOPBACK
+#define ARPHRD_LOOPBACK 772
+#endif
+#ifndef ARPHRD_TUNNEL
+#define ARPHRD_TUNNEL 768
+#endif
+#ifndef ARPHRD_TUNNEL6
+#define ARPHRD_TUNNEL6 769
+#endif
+#ifndef ARPHRD_SIT
+#define ARPHRD_SIT 776
+#endif
+#ifndef ARPHRD_IPGRE
+#define ARPHRD_IPGRE 778
+#endif
+#ifndef ARPHRD_IP6GRE
+#define ARPHRD_IP6GRE 823
+#endif
+#ifndef ARPHRD_PPP
+#define ARPHRD_PPP 512
+#endif
+#ifndef ARPHRD_INFINIBAND
+#define ARPHRD_INFINIBAND 32
+#endif
+#ifndef ARPHRD_NONE
+  // Used by L3 tun devices and by WireGuard, which carry no link header at all.
+#define ARPHRD_NONE 0xFFFE
+#endif
+
   typedef enum { HSPDEV_OTHER=0,
 		 HSPDEV_PHYSICAL,
 		 HSPDEV_VETH,
@@ -333,6 +368,10 @@ extern "C" {
   typedef struct _HSPAdaptorNIO {
     SFLAddress ipAddr;
     EnumHSPDevType devType;
+    // ARPHRD_* link type, read from /sys/class/net/<dev>/type. Distinct from
+    // devType, which is derived from the ethtool driver NAME and so cannot
+    // tell a tunnel from an ethernet device. 0 when not (yet) known.
+    uint32_t arphrd;
     bool up:1;
     bool loopback:1;
     bool bond_master:1;
@@ -953,6 +992,12 @@ extern "C" {
   // adaptors
   SFLAdaptor *nioAdaptorNew(EVMod *mod, char *dev, u_char *macBytes, uint32_t ifIndex);
 #define ADAPTOR_NIO(ad) ((HSPAdaptorNIO *)(ad)->userData)
+  // Whether packets on this adaptor carry an ethernet header. Anything read
+  // from the wire on a POINTOPOINT tunnel (sit, ipip, ip6tnl, gre) starts at
+  // the IP header, with no MAC addresses and no ethertype.
+#define ADAPTOR_IS_ETHERNET(ad) (ADAPTOR_NIO(ad) == NULL			\
+				 || ADAPTOR_NIO(ad)->arphrd == 0		\
+				 || ADAPTOR_NIO(ad)->arphrd == ARPHRD_ETHER)
   void adaptorAddOrReplace(UTHash *ht, SFLAdaptor *ad, char *htname);
   SFLAdaptor *adaptorByName(HSP *sp, char *dev);
   SFLAdaptor *adaptorByMac(HSP *sp, SFLMacAddress *mac);
