@@ -1,0 +1,90 @@
+name: build-packages
+
+# Upstream ships per-distro build recipes under docker_build/ but no CI, so the
+# .debs on sflow.net are built by hand. This builds the same packages, with the
+# same dependency lists and the same FEATURES, from THIS checkout rather than
+# from a clone of upstream master - which is the one change that matters, since
+# the point is to package a branch.
+#
+# Artifacts are attached to a release so they have stable URLs: the ansible role
+# that consumes them pins a sha256 and fetches over https, exactly as it does
+# for the upstream builds.
+
+on:
+  workflow_dispatch:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        target: [debian11, debian12, debian13, ubuntu22]
+    steps:
+      - uses: actions/checkout@v4
+
+      # The Dockerfile carries upstream's build-dependency list for this
+      # distro. Reused as-is so the build environment matches theirs; only the
+      # ENTRYPOINT (which clones upstream) is bypassed below.
+      - name: Build the ${{ matrix.target }} build environment
+        run: docker build -t hsflowd-build-${{ matrix.target }} docker_build/${{ matrix.target }}
+
+      - name: Build the package from this checkout
+        run: |
+          set -euo pipefail
+          # Take FEATURES from upstream's own script rather than restating it,
+          # so a package built here ships the same modules as the official one.
+          FEATURES=$(grep -o 'FEATURES="[^"]*"' docker_build/${{ matrix.target }}/build_hsflowd | cut -d'"' -f2)
+          echo "FEATURES: $FEATURES"
+          mkdir -p packages
+          docker run --rm \
+            -v "$PWD:/src" -v "$PWD/packages:/packages" \
+            --entrypoint /bin/bash hsflowd-build-${{ matrix.target }} -c '
+              set -eu
+              # clang looks for asm/types.h in /usr/include/asm, which the
+              # Debian images do not provide. Upstream does this for debian13;
+              # it is harmless where the link already exists.
+              [ -e /usr/include/asm ] || ln -s "/usr/include/$(dpkg-architecture -qDEB_HOST_MULTIARCH)/asm" /usr/include/asm
+              cd /src
+              make deb FEATURES="'"$FEATURES"'"
+              for deb in *.deb; do
+                cp "$deb" "/packages/${deb/hsflowd/hsflowd-${{ matrix.target }}}"
+              done
+            '
+          ( cd packages && sha256sum *.deb | tee SHA256SUMS-${{ matrix.target }} )
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: hsflowd-${{ matrix.target }}
+          path: |
+            packages/*.deb
+            packages/SHA256SUMS-*
+
+  release:
+    needs: build
+    if: startsWith(github.ref, 'refs/tags/')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+      - name: Collect
+        run: |
+          mkdir -p release
+          find dist -name '*.deb' -exec cp {} release/ \;
+          ( cd release && sha256sum *.deb > SHA256SUMS )
+          cat release/SHA256SUMS
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: release/*
+          body: |
+            Packages built from this branch with upstream's own docker_build
+            recipes and FEATURES, one per distro.
+
+            Pin by sha256 - see SHA256SUMS.
