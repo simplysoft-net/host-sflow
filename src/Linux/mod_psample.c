@@ -615,6 +615,27 @@ extern "C" {
     EVEventRx(mod, EVGetEvent(mdata->packetBus, EVEVENT_TICK), evt_tick);
     mdata->psampleEvent = EVGetEvent(mdata->packetBus, HSPEVENT_PSAMPLE);
 
+    // Joining psample's "packets" multicast group needs CAP_NET_ADMIN: the
+    // kernel marks that group GENL_UNS_ADMIN_PERM, because generic netlink
+    // would otherwise let any user listen to sampled packets. The change was
+    // backported into the stable series, so it arrives as a routine security
+    // update rather than a release upgrade.
+    //
+    // hsflowd drops to nobody in evt_config_done(), and this module joins the
+    // group later - getFamily_PSAMPLE() is retried from evt_tick() and
+    // joinGroup_PSAMPLE() runs only when the controller's reply arrives - so
+    // without this the bind is always attempted unprivileged and can never
+    // succeed on a patched kernel. It fails with EPERM, and on some kernels
+    // logs nothing at all: the daemon keeps running and keeps exporting
+    // counter samples, so the exporter looks healthy while every flow record
+    // is gone.
+    //
+    // Gated on psample actually being configured, so root is retained only
+    // where it is needed - the same shape mod_dropmon uses for the drop
+    // monitor netlink feed, which needs the same capability.
+    if(sp->psample.group != 0)
+      retainRootRequest(mod, "psample multicast group requires CAP_NET_ADMIN (GENL_UNS_ADMIN_PERM)");
+
     // if ds_options not set, apply defaults for kernel/asic sampling where
     // we know the interface index of the sampling datasource because
     // we know if the sample was taken on ingress or egress (indicated
