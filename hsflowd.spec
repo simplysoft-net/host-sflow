@@ -1,7 +1,7 @@
 Summary: host sFlow daemon
 Name: hsflowd
 Version: 2.1.26
-Release: 1
+Release: 1+simplysoft3
 License: http://sflow.net/license.html
 Group: Applications/Internet
 URL: http://sflow.net
