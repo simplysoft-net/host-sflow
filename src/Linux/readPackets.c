@@ -182,27 +182,39 @@ extern "C" {
     // If it is the container-end of a veth pair, then we want to
     // map it back to the other end that is in the global-namespace,
     // Since those are the bridge ports.
-    if(ad_in) {
-      if(ADAPTOR_NIO(ad_in)->vm_or_container)
-	bridgeModel = YES;
+    //
+    // Only for an interface that IS a VM or container vNIC. An ifIndex is
+    // meaningful only within its network namespace, so the peer-index lookup
+    // below - which is keyed on the bare number - matches any adaptor whose
+    // peer happens to carry the same ifIndex in some other namespace. Without
+    // this test a plain interface in the agent's own namespace is silently
+    // relabelled as somebody else's veth whenever the numbers collide, which
+    // they routinely do: a container's eth0 is almost always ifIndex 2, and so
+    // is the first NIC on the host.
+    //
+    // mod_kvm, mod_xen and mod_k8s set vm_or_container precisely so that this
+    // mapping applies to them - see the comment where mod_k8s sets it.
+    // mod_docker and mod_containerd identify containers by MAC address instead
+    // and do not rely on this path, so gating it here costs them nothing.
+    if(ad_in
+       && ADAPTOR_NIO(ad_in)->vm_or_container) {
+      bridgeModel = YES;
       SFLAdaptor *ad_in_global = adaptorByPeerIndex(sp, ad_in->ifIndex);
       if(ad_in_global) {
 	EVDebug(mod, 1, "GlobalNS veth peer ad_in=%s(%u)",
 		ad_in_global->deviceName,
 		ad_in_global->ifIndex);
-	bridgeModel = YES;
 	ad_in = ad_in_global;
       }
     }
-    if(ad_out) {
-      if(ADAPTOR_NIO(ad_out)->vm_or_container)
-	bridgeModel = YES;
+    if(ad_out
+       && ADAPTOR_NIO(ad_out)->vm_or_container) {
+      bridgeModel = YES;
       SFLAdaptor *ad_out_global = adaptorByPeerIndex(sp, ad_out->ifIndex);
       if(ad_out_global) {
 	EVDebug(mod, 1, "GlobalNS veth peer ad_out=%s(%u)",
 		ad_out_global->deviceName,
 		ad_out_global->ifIndex);
-	bridgeModel = YES;
 	ad_out = ad_out_global;
       }
     }
