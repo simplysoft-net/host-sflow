@@ -597,11 +597,37 @@ extern "C" {
 	      ifr->ifr_data = (char *)et_stats;
 	      if(ioctl(fd, SIOCETHTOOL, ifr) >= 0) {
 		adaptor->peer_ifIndex = et_stats->data[ii];
-		adaptorAddOrReplace(sp->adaptorsByPeerIndex, adaptor, "byPeerIndex");
-		EVDebug(mod, 1, "Interface %s (ifIndex=%u) has peer_ifindex=%u",
-			adaptor->deviceName,
-			adaptor->ifIndex,
-			adaptor->peer_ifIndex);
+		// Do not let a peer ifIndex shadow one of our own interfaces.
+		//
+		// adaptorsByPeerIndex is keyed on the bare ifIndex, but
+		// peer_ifIndex is an ifIndex in the PEER's network namespace -
+		// a different index space. If a local interface already holds
+		// that number then the two are unrelated, and anything looking
+		// up a local ifIndex in this table would silently get the veth
+		// instead of the interface it asked for. That is not a corner
+		// case: a container's eth0 is almost always ifIndex 2, and so
+		// is the first NIC on the host.
+		//
+		// Local identity wins. The mapping is only a convenience for
+		// attributing container traffic to a host-side bridge port, so
+		// dropping an ambiguous entry costs at most that attribution,
+		// while keeping it corrupts the identity of a real interface.
+		SFLAdaptor *shadowed = adaptorByIndex(sp, adaptor->peer_ifIndex);
+		if(shadowed
+		   && shadowed != adaptor) {
+		  EVDebug(mod, 1, "Interface %s (ifIndex=%u) peer_ifindex=%u collides with local interface %s - not indexing by peer",
+			  adaptor->deviceName,
+			  adaptor->ifIndex,
+			  adaptor->peer_ifIndex,
+			  shadowed->deviceName);
+		}
+		else {
+		  adaptorAddOrReplace(sp->adaptorsByPeerIndex, adaptor, "byPeerIndex");
+		  EVDebug(mod, 1, "Interface %s (ifIndex=%u) has peer_ifindex=%u",
+			  adaptor->deviceName,
+			  adaptor->ifIndex,
+			  adaptor->peer_ifIndex);
+		}
 	      }
 	      my_free(et_stats);
 	  }
